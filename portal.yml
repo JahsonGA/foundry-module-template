@@ -1,0 +1,9 @@
+# What jahsonga-dev.com shows about this project. The site reads this file every night.
+# Leave a line blank ("") to fall back to GitHub: the repo name, the About description,
+# or the README's first paragraph.
+show: true       # false keeps this repo off the site
+world: foundry   # foundry -> the Arcane Library, code -> the Code Deck
+status: beta     # beta adds a Beta badge; change to active once it's released
+name: ""         # the card's title (default: module.json title)
+tagline: ""      # the short gold line under the title (default: the About description)
+summary: ""      # the card's description (default: module.json description, then the README)

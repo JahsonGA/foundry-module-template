@@ -1,0 +1,110 @@
+name: Site check
+
+# On every push to the default branch:
+#   1. Fills in the repo name wherever the template left __PLACEHOLDERS__ (first push only).
+#   2. Checks what jahsonga-dev.com needs (portal.yml, About description, README summary,
+#      module.json) and lists anything missing in the run summary.
+#   3. If a PORTAL_DISPATCH_TOKEN secret exists and something the site shows changed,
+#      asks the site to refresh now instead of waiting for its nightly run.
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  site:
+    # The template repos themselves are skipped.
+    if: ${{ !github.event.repository.is_template && !endsWith(github.event.repository.name, '-template') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fill in the repo name (first push from the template)
+        env:
+          REPO: ${{ github.event.repository.name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          files=$(grep -l -e '__REPO__' -e '__ID__' -e '__TITLE__' -e '__OWNER__' README.md portal.yml module.json scripts/*.js 2>/dev/null || true)
+          if [ -z "$files" ]; then echo "Nothing to fill in."; exit 0; fi
+          id=$(echo "$REPO" | tr '[:upper:]_' '[:lower:]-')
+          title=$(echo "$REPO" | sed -E 's/[-_]+/ /g')
+          sed -i -e "s/__REPO__/$REPO/g" -e "s/__ID__/$id/g" -e "s/__TITLE__/$title/g" -e "s/__OWNER__/$OWNER/g" $files
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Fill in the project name from the template"
+          git push
+
+      - name: Check what jahsonga-dev.com will show
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          problems=0
+          warn() { echo "::warning title=Site check::$1"; echo "- ⚠️ $1" >> "$GITHUB_STEP_SUMMARY"; problems=$((problems + 1)); }
+          echo "## What jahsonga-dev.com will show" >> "$GITHUB_STEP_SUMMARY"
+
+          info=$(gh api "repos/$REPO")
+          if [ "$(jq -r .private <<<"$info")" = "true" ]; then
+            warn "The repo is private, so the site can't see it. Make it public when it's ready to show."
+          fi
+          if [ -z "$(jq -r '.description // ""' <<<"$info")" ]; then
+            warn "No About description. Add one with the gear next to About on the repo page."
+          fi
+
+          if [ -f portal.yml ]; then
+            show=$(yq '.show' portal.yml)
+            world=$(yq '.world // ""' portal.yml)
+            status=$(yq '.status // ""' portal.yml)
+            if [ "$show" = "false" ]; then echo "- portal.yml says show: false, so the site leaves this repo off." >> "$GITHUB_STEP_SUMMARY"; fi
+            case "$world" in foundry|code) ;; *) warn "portal.yml: world must be foundry or code (it is '$world').";; esac
+            case "$status" in active|beta|"") ;; *) warn "portal.yml: status must be active or beta (it is '$status').";; esac
+            if grep -q '__[A-Z]*__' portal.yml; then warn "portal.yml still has template placeholders."; fi
+          else
+            topics=$(jq -r '.topics | join(" ")' <<<"$info")
+            if [[ " $topics " != *" foundry-module "* && " $topics " != *" portfolio "* ]]; then
+              warn "No portal.yml and no foundry-module or portfolio topic, so the site won't show this repo."
+            fi
+          fi
+
+          if [ ! -f README.md ]; then
+            warn "No README.md. The site uses its first paragraph as the description."
+          elif grep -q 'Replace this paragraph' README.md; then
+            warn "README.md still has the template's first paragraph. The site shows that paragraph, so write your own."
+          fi
+
+          if [ -f module.json ]; then
+            if ! jq empty module.json 2>/dev/null; then
+              warn "module.json is not valid JSON."
+            else
+              for k in id title description version manifest download; do
+                [ -z "$(jq -r ".$k // \"\"" module.json)" ] && warn "module.json: $k is empty."
+              done
+              for k in manifest download url; do
+                v=$(jq -r ".$k // \"\"" module.json)
+                [[ -n "$v" && "$v" != https://* ]] && warn "module.json: $k should be an https URL."
+              done
+              [ -z "$(jq -r '.compatibility.minimum // ""' module.json)" ] && warn "module.json: set compatibility.minimum (oldest Foundry version it runs on)."
+              [ -z "$(jq -r '.compatibility.verified // ""' module.json)" ] && warn "module.json: set compatibility.verified (newest Foundry version you tested)."
+              grep -q '__[A-Z]*__' module.json && warn "module.json still has template placeholders."
+            fi
+          fi
+
+          if [ "$problems" = 0 ]; then echo "- ✅ Everything the site needs is here." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Ask the site to refresh
+        if: ${{ github.event_name == 'push' }}
+        env:
+          TOKEN: ${{ secrets.PORTAL_DISPATCH_TOKEN }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "No PORTAL_DISPATCH_TOKEN secret: the site picks this up on its nightly run."; exit 0; fi
+          changed=$(git diff --name-only "$BEFORE" HEAD 2>/dev/null || echo portal.yml)
+          if ! grep -qE '^(portal\.yml|module\.json|README\.md)$' <<<"$changed"; then echo "Nothing the site shows changed."; exit 0; fi
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/JahsonGA/DeveloperWebpage/dispatches -d '{"event_type":"portal-update"}'
+          echo "Asked the site to refresh."

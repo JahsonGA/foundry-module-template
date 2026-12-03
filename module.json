@@ -1,0 +1,17 @@
+{
+  "id": "__ID__",
+  "title": "__TITLE__",
+  "description": "",
+  "version": "0.1.0",
+  "authors": [{ "name": "__OWNER__", "url": "https://github.com/__OWNER__" }],
+  "compatibility": { "minimum": "13", "verified": "13" },
+  "relationships": {
+    "systems": [{ "id": "dnd5e", "type": "system" }],
+    "requires": []
+  },
+  "esmodules": ["scripts/main.js"],
+  "url": "https://github.com/__OWNER__/__REPO__",
+  "manifest": "https://github.com/__OWNER__/__REPO__/releases/latest/download/module.json",
+  "download": "https://github.com/__OWNER__/__REPO__/releases/latest/download/module.zip",
+  "bugs": "https://github.com/__OWNER__/__REPO__/issues"
+}
